@@ -1,0 +1,80 @@
+# Routing configuration for the proxy.
+# Three routing modes are supported, matched in this order per request:
+#   1. model  -> client specifies an exact provider/model string, used as-is.
+#   2. alias  -> client specifies a friendly name (e.g. "fast-model") that maps
+#                to a real provider/model below.
+#   3. preference (default when neither "model" nor "alias" is given) -> the
+#                classifier reads the prompt and matches it against the
+#                plain-English task descriptions below.
+
+model_providers:
+  - name: claude-sonnet-4.5
+    provider: anthropic
+    model: claude-sonnet-4-5
+    base_url: https://api.anthropic.com/v1
+    api_key_env: ANTHROPIC_API_KEY
+    cost_per_1k_input_tokens: 0.003
+    cost_per_1k_output_tokens: 0.015
+
+  - name: gpt-4o-mini
+    provider: openai
+    model: gpt-4o-mini
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+    cost_per_1k_input_tokens: 0.00015
+    cost_per_1k_output_tokens: 0.0006
+
+  - name: gpt-4o
+    provider: openai
+    model: gpt-4o
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+    cost_per_1k_input_tokens: 0.0025
+    cost_per_1k_output_tokens: 0.01
+
+aliases:
+  fast-model: gpt-4o-mini
+  reasoning-model: claude-sonnet-4.5
+
+routing_preferences:
+  - name: code_generation
+    model: claude-sonnet-4.5
+    description: >
+      Writing, refactoring, or debugging non-trivial code: implementing
+      features, middleware, algorithms, or fixing bugs that require
+      multi-step reasoning.
+    keywords: [implement, refactor, "write a function", middleware, algorithm,
+               "fix the bug", class, api, endpoint, "rate limiter"]
+
+  - name: general_tasks
+    model: gpt-4o-mini
+    description: >
+      Short factual or conceptual questions, definitions, explanations of
+      existing concepts, and other routine/low-complexity requests.
+    keywords: [what is, what does, explain, define, "how does", meaning]
+
+  - name: analysis
+    model: gpt-4o-mini
+    description: >
+      Summarizing or interpreting output already produced earlier in the
+      session (e.g. tool output, logs, stack traces).
+    keywords: [summarize, "what went wrong", analyze this output, interpret]
+
+# Two models that are considered interchangeable for "routine" work; the
+# proxy always tries the cheapest one first, and falls back to the other
+# only if the cheap one errors out.
+cost_aware_group:
+  candidates: [gpt-4o-mini, gpt-4o]
+
+# Model affinity: once a session has been routed to a model, every
+# subsequent request carrying the same session id is pinned to that model
+# for this many seconds, regardless of how the new prompt classifies.
+affinity:
+  ttl_seconds: 600
+  header: X-Session-Id
+  # Set to true and provide REDIS_URL to share pins across replicas.
+  use_redis: false
+
+listener:
+  host: 0.0.0.0
+  port: 12001
