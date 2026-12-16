@@ -1,4 +1,4 @@
-# llm-model-router
+# LLM request router
 
 A small, self-contained LLM routing proxy. It sits between a chat client and
 several model providers, reads each incoming prompt, and decides which
@@ -48,54 +48,22 @@ smaller in scope than, the production projects it takes inspiration from:
 
 ## How it works
 
-```mermaid
-flowchart LR
-    subgraph Client
-        A[client/agent.py<br/>chat client]
-    end
-
-    subgraph Proxy["router/proxy.py — FastAPI proxy"]
-        B{Session pinned?}
-        C{Explicit model<br/>or alias?}
-        D[classifier.py<br/>preference match]
-        E{In cost-aware<br/>group?}
-        F[pricing.py<br/>cheapest-first + fallback]
-        G[providers.py<br/>call chosen model]
-    end
-
-    H[(affinity store<br/>in-memory or Redis)]
-    I[(logs/requests.jsonl)]
-    J[obs/cli.py<br/>cost report]
-
-    A -- "POST /v1/chat/completions\nX-Session-Id header" --> B
-    B -- "yes: reuse pinned model" --> G
-    B -- no --> C
-    C -- "yes" --> G
-    C -- no --> D
-    D --> E
-    E -- "yes" --> F
-    F --> G
-    E -- no --> G
-    G -- "record pin" --> H
-    B -. read pin .-> H
-    G -- "append entry" --> I
-    I --> J
-```
+![LLM request router · Architecture and data flow](docs/architecture.svg)
 
 ## Code map
 
 | Path | Responsibility |
 |---|---|
-| `config.yaml` | Model providers (with per-1k-token pricing), aliases, routing preferences, the cost-aware candidate group, and affinity/listener settings. The single source of truth for routing behavior. |
-| `router/config.py` | Loads and validates `config.yaml` into typed dataclasses (`RouterConfig`, `ModelProvider`, `RoutingPreference`, `AffinityConfig`). |
-| `router/classifier.py` | Preference-aligned classification: scores a prompt against each `RoutingPreference`'s keywords and returns the best match. Narrow interface so a real LLM- or embedding-based classifier can replace the heuristic without touching the proxy. |
-| `router/affinity.py` | Session-to-model pinning. `InMemoryAffinityStore` (default) and `RedisAffinityStore` (shared across replicas, opt-in via `affinity.use_redis`). |
-| `router/pricing.py` | Cost-aware ordering: given a group of interchangeable models, sorts them cheapest-first using each provider's token rates. |
-| `router/providers.py` | Talks to the chosen model. `MockChatProvider` (default, no API key / no network needed) and `OpenAICompatibleProvider` (real call to any OpenAI-compatible `/v1/chat/completions` endpoint — OpenAI, OpenRouter, a local vLLM/Ollama server, etc.), selected automatically based on whether an API key env var is set. |
-| `router/logging_store.py` | Append-only JSONL request log read by the observability CLI. |
-| `router/proxy.py` | The FastAPI app tying the above together: implements the routing precedence (affinity → explicit model/alias → cost-aware group → preference match) behind an OpenAI-compatible `/v1/chat/completions` endpoint. |
-| `client/agent.py` | Minimal chat client (stand-in for an agent like "Hermes") that sends every prompt through the proxy instead of a model provider directly, and prints which model answered and why. |
-| `obs/cli.py` | Reads `logs/requests.jsonl` and prints a per-request table plus per-model cost totals. |
+| [`config.yaml`](config.yaml) | Model providers (with per-1k-token pricing), aliases, routing preferences, the cost-aware candidate group, and affinity/listener settings. The single source of truth for routing behavior. |
+| [`router/config.py`](router/config.py) | Loads and validates `config.yaml` into typed dataclasses (`RouterConfig`, `ModelProvider`, `RoutingPreference`, `AffinityConfig`). |
+| [`router/classifier.py`](router/classifier.py) | Preference-aligned classification: scores a prompt against each `RoutingPreference`'s keywords and returns the best match. Narrow interface so a real LLM- or embedding-based classifier can replace the heuristic without touching the proxy. |
+| [`router/affinity.py`](router/affinity.py) | Session-to-model pinning. `InMemoryAffinityStore` (default) and `RedisAffinityStore` (shared across replicas, opt-in via `affinity.use_redis`). |
+| [`router/pricing.py`](router/pricing.py) | Cost-aware ordering: given a group of interchangeable models, sorts them cheapest-first using each provider's token rates. |
+| [`router/providers.py`](router/providers.py) | Talks to the chosen model. `MockChatProvider` (default, no API key / no network needed) and `OpenAICompatibleProvider` (real call to any OpenAI-compatible `/v1/chat/completions` endpoint — OpenAI, OpenRouter, a local vLLM/Ollama server, etc.), selected automatically based on whether an API key env var is set. |
+| [`router/logging_store.py`](router/logging_store.py) | Append-only JSONL request log read by the observability CLI. |
+| [`router/proxy.py`](router/proxy.py) | The FastAPI app tying the above together: implements the routing precedence (affinity → explicit model/alias → cost-aware group → preference match) behind an OpenAI-compatible `/v1/chat/completions` endpoint. |
+| [`client/agent.py`](client/agent.py) | Minimal chat client (stand-in for an agent like "Hermes") that sends every prompt through the proxy instead of a model provider directly, and prints which model answered and why. |
+| [`obs/cli.py`](obs/cli.py) | Reads `logs/requests.jsonl` and prints a per-request table plus per-model cost totals. |
 | `tests/` | Unit tests for the classifier, cost ordering, and affinity TTL behavior. |
 
 ## Run it
